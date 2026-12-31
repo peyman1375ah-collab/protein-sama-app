@@ -5,6 +5,7 @@ import com.example.data.local.*
 import com.example.util.PersianDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToLong
 
 data class DraftInvoiceItem(
@@ -375,7 +376,31 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                 val invoiceId: Long
 
                 if (editingInvoiceId == null) {
-                    val number = "${currentSettings.invoicePrefix}-${currentSettings.nextInvoiceSeq}"
+                    // شماره فاکتور: سال + ماه + روز + شماره ترتیبی همان روز.
+                    // برای جلوگیری از تکرار، بیشترین شماره موجود همان روز بررسی می‌شود.
+                    val dateDigits = normalizeJalaliDate(jalaliDate).replace("/", "")
+                    if (!dateDigits.matches(Regex("""\d{8}"""))) {
+                        throw IllegalArgumentException(
+                            "تاریخ فاکتور معتبر نیست؛ تاریخ باید به‌صورت سال/ماه/روز باشد."
+                        )
+                    }
+
+                    val existingInvoices = invoiceDao.observeAllWithItems().first()
+                    val dailyPrefix = dateDigits
+                    val nextDailySequence = (existingInvoices
+                        .asSequence()
+                        .map { it.invoice.invoiceNumber }
+                        .filter { number ->
+                            number.startsWith(dailyPrefix) &&
+                                number.length == dailyPrefix.length + 3
+                        }
+                        .mapNotNull { number ->
+                            number.takeLast(3).toIntOrNull()
+                        }
+                        .maxOrNull() ?: 0) + 1
+
+                    val number = dailyPrefix + nextDailySequence.toString().padStart(3, '0')
+
                     invoiceId = invoiceDao.insertInvoice(
                         SalesInvoiceEntity(
                             invoiceNumber = number,
@@ -406,6 +431,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                             nextInvoiceSeq = currentSettings.nextInvoiceSeq + 1
                         )
                     )
+                    invoiceId
                 } else {
                     val existing = invoiceDao.getByIdWithItems(editingInvoiceId)?.invoice
                         ?: throw IllegalStateException("فاکتور مورد نظر یافت نشد.")
@@ -434,6 +460,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                     )
                     invoiceDao.deleteItemsByInvoiceId(editingInvoiceId)
                     invoiceId = editingInvoiceId
+                    invoiceId
                 }
 
                 val entityItems = items.map { draft ->
