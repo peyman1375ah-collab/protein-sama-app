@@ -32,18 +32,15 @@ import java.io.FileOutputStream
 import kotlin.math.abs
 
 /**
- * Generates luxury print-ready Persian RTL A4 invoices and financial reports
- * faithfully matching the Protein Sama crimson-burgundy, metallic-gold, and
- * warm-cream reference invoice using Android's native PdfDocument API,
- * bundled Vazirmatn font, hero photography, and extracted brand stamp.
+ * Generates luxury print-ready Persian RTL A4 invoices and financial reports.
  */
 object InvoicePdfExporter {
-    // A4 size in PostScript points (72 dpi)
+
     private const val PAGE_WIDTH = 595
     private const val PAGE_HEIGHT = 842
     private const val MARGIN = 24f
+    private const val OFFICIAL_SLOGAN = "پروتئین سما، انتخاب مطمئن شما"
 
-    // Luxury Reference Palette
     private val COLOR_BURGUNDY = Color.parseColor("#830B14")
     private val COLOR_BURGUNDY_DEEP = Color.parseColor("#52040A")
     private val COLOR_BURGUNDY_BRIGHT = Color.parseColor("#A91922")
@@ -61,7 +58,6 @@ object InvoicePdfExporter {
     private val COLOR_GREEN = Color.parseColor("#1F6A3A")
     private val COLOR_GREEN_SOFT = Color.parseColor("#E8F2E4")
     private val COLOR_RED_SOFT = Color.parseColor("#F6E2DC")
-    private val COLOR_WHITE = Color.WHITE
 
     private fun loadPersianTypeface(context: Context, bold: Boolean = false): Typeface {
         val base = ResourcesCompat.getFont(context, R.font.vazirmatn) ?: Typeface.DEFAULT
@@ -93,12 +89,15 @@ object InvoicePdfExporter {
     ): Float {
         if (text.isEmpty()) return 0f
         val layoutPaint = TextPaint(paint).apply { textAlign = Paint.Align.LEFT }
-        val builder = StaticLayout.Builder.obtain(text, 0, text.length, layoutPaint, width.toInt().coerceAtLeast(10))
+        val builder = StaticLayout.Builder.obtain(
+            text, 0, text.length, layoutPaint, width.toInt().coerceAtLeast(10)
+        )
             .setAlignment(alignment)
             .setTextDirection(TextDirectionHeuristics.RTL)
             .setMaxLines(maxLines)
             .setLineSpacing(1.5f, 1.12f)
             .build()
+
         canvas.save()
         canvas.translate(xRight - width, yTop)
         builder.draw(canvas)
@@ -131,29 +130,37 @@ object InvoicePdfExporter {
         settings: BusinessSettingsEntity
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
-        val safeNum = invoiceWithItems.invoice.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val safeNum = invoiceWithItems.invoice.invoiceNumber.replace(
+            Regex("[^A-Za-z0-9_-]"), "_"
+        )
         val file = File(dir, "Factor_$safeNum.pdf")
-
         val doc = PdfDocument()
         val items = invoiceWithItems.items
-        val itemsPerFirstPage = 12
-        val itemsPerNextPage = 20
 
+        // Keep enough room for totals, stamp and signature on the final page.
+        val itemsPerFirstPage = 5
+        val itemsPerNextPage = 7
         val chunks = mutableListOf<List<SalesInvoiceItemEntity>>()
+
         if (items.size <= itemsPerFirstPage) {
             chunks.add(items)
         } else {
             chunks.add(items.take(itemsPerFirstPage))
-            items.drop(itemsPerFirstPage).chunked(itemsPerNextPage).forEach { chunks.add(it) }
+            items.drop(itemsPerFirstPage).chunked(itemsPerNextPage).forEach {
+                chunks.add(it)
+            }
         }
 
         val totalPages = chunks.size
         var runningIndex = 1
 
         chunks.forEachIndexed { pageIndex, pageItems ->
-            val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageIndex + 1).create()
+            val pageInfo = PdfDocument.PageInfo.Builder(
+                PAGE_WIDTH, PAGE_HEIGHT, pageIndex + 1
+            ).create()
             val page = doc.startPage(pageInfo)
             val isLastPage = pageIndex == totalPages - 1
+
             drawLuxuryInvoiceCanvas(
                 context = context,
                 canvas = page.canvas,
@@ -166,11 +173,12 @@ object InvoicePdfExporter {
                 showHeaderDetails = pageIndex == 0,
                 showTotalsAndSignatures = isLastPage
             )
+
             runningIndex += pageItems.size
             doc.finishPage(page)
         }
 
-        FileOutputStream(file).use { out -> doc.writeTo(out) }
+        FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
         file
     }
@@ -181,8 +189,9 @@ object InvoicePdfExporter {
         settings: BusinessSettingsEntity
     ): File = withContext(Dispatchers.IO) {
         val scale = 2.2f
-        val extraHeight = (invoiceWithItems.items.size - 8).coerceAtLeast(0) * 30
+        val extraHeight = (invoiceWithItems.items.size - 5).coerceAtLeast(0) * 30
         val logicalHeight = PAGE_HEIGHT + extraHeight
+
         val bitmap = Bitmap.createBitmap(
             (PAGE_WIDTH * scale).toInt(),
             (logicalHeight * scale).toInt(),
@@ -206,10 +215,13 @@ object InvoicePdfExporter {
         )
 
         val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
-        val safeNum = invoiceWithItems.invoice.invoiceNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val safeNum = invoiceWithItems.invoice.invoiceNumber.replace(
+            Regex("[^A-Za-z0-9_-]"), "_"
+        )
         val file = File(dir, "Factor_$safeNum.png")
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 96, out)
+
+        FileOutputStream(file).use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 96, it)
         }
         bitmap.recycle()
         file
@@ -227,8 +239,7 @@ object InvoicePdfExporter {
         p.shader = LinearGradient(
             0f, bottomY, width, bottomY,
             intArrayOf(COLOR_GOLD_DARK, COLOR_GOLD_LIGHT, COLOR_GOLD, COLOR_GOLD_LIGHT, COLOR_GOLD_DARK),
-            null,
-            Shader.TileMode.CLAMP
+            null, Shader.TileMode.CLAMP
         )
         canvas.drawPath(goldPath, p)
         p.shader = null
@@ -247,6 +258,7 @@ object InvoicePdfExporter {
     private fun drawGoldWaveFooter(canvas: Canvas, width: Float, height: Float, footerH: Float) {
         val topY = height - footerH
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
         val goldArch = Path().apply {
             moveTo(0f, height)
             lineTo(0f, topY - 4f)
@@ -257,8 +269,7 @@ object InvoicePdfExporter {
         p.shader = LinearGradient(
             0f, topY, width, topY,
             intArrayOf(COLOR_GOLD_DARK, COLOR_GOLD_LIGHT, COLOR_GOLD, COLOR_GOLD_LIGHT, COLOR_GOLD_DARK),
-            null,
-            Shader.TileMode.CLAMP
+            null, Shader.TileMode.CLAMP
         )
         canvas.drawPath(goldArch, p)
         p.shader = null
@@ -278,7 +289,14 @@ object InvoicePdfExporter {
         p.shader = null
     }
 
-    private fun drawOrnamentalPlaque(context: Context, canvas: Canvas, left: Float, right: Float, cy: Float, title: String) {
+    private fun drawOrnamentalPlaque(
+        context: Context,
+        canvas: Canvas,
+        left: Float,
+        right: Float,
+        cy: Float,
+        title: String
+    ) {
         val plaqueW = 196f
         val plaqueH = 38f
         val cx = (left + right) / 2f
@@ -305,16 +323,25 @@ object InvoicePdfExporter {
             quadTo(pl + tip - 4f, pt + plaqueH * 0.28f, pl + tip, pt)
             close()
         }
+
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            shader = LinearGradient(0f, pt, 0f, pb, intArrayOf(COLOR_BURGUNDY_BRIGHT, COLOR_BURGUNDY, COLOR_BURGUNDY_DEEP), null, Shader.TileMode.CLAMP)
+            shader = LinearGradient(
+                0f, pt, 0f, pb,
+                intArrayOf(COLOR_BURGUNDY_BRIGHT, COLOR_BURGUNDY, COLOR_BURGUNDY_DEEP),
+                null, Shader.TileMode.CLAMP
+            )
         }
         canvas.drawPath(path, fill)
 
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2.2f
-            shader = LinearGradient(pl, cy, pr, cy, intArrayOf(COLOR_GOLD_DARK, COLOR_GOLD_LIGHT, COLOR_GOLD, COLOR_GOLD_LIGHT, COLOR_GOLD_DARK), null, Shader.TileMode.CLAMP)
+            shader = LinearGradient(
+                pl, cy, pr, cy,
+                intArrayOf(COLOR_GOLD_DARK, COLOR_GOLD_LIGHT, COLOR_GOLD, COLOR_GOLD_LIGHT, COLOR_GOLD_DARK),
+                null, Shader.TileMode.CLAMP
+            )
         }
         canvas.drawPath(path, border)
 
@@ -348,16 +375,16 @@ object InvoicePdfExporter {
             color = COLOR_GOLD_BORDER
         }
 
-        // 1. Warm Cream Invoice Paper Background
         canvas.drawColor(COLOR_CREAM)
 
-        // 2. Full-bleed Luxury Crimson Damask Header with Real Meat & Chicken Photography
+        // Header
         val headerH = 160f
         val useExactHeader = settings.businessName.contains("سما")
         val headerBmp = loadBitmapSafe(
             context,
             if (useExactHeader) R.drawable.img_sama_header_full else R.drawable.img_sama_meat_photo
         )
+
         fill.color = COLOR_BURGUNDY_DEEP
         canvas.drawRect(0f, 0f, pageW, headerH, fill)
 
@@ -368,6 +395,7 @@ object InvoicePdfExporter {
             } else {
                 val photoDest = RectF(pageW * 0.36f, 0f, pageW, headerH)
                 canvas.drawBitmap(headerBmp, null, photoDest, null)
+
                 fill.shader = LinearGradient(
                     0f, 0f, pageW * 0.62f, 0f,
                     intArrayOf(COLOR_BURGUNDY_DEEP, COLOR_BURGUNDY, Color.TRANSPARENT),
@@ -376,6 +404,7 @@ object InvoicePdfExporter {
                 )
                 canvas.drawRect(0f, 0f, pageW * 0.65f, headerH, fill)
                 fill.shader = null
+
                 val brandP = makeTextPaint(context, 24f, COLOR_GOLD_LIGHT, bold = true)
                 val subP = makeTextPaint(context, 10f, COLOR_CREAM_LIGHT)
                 drawCenteredText(canvas, settings.businessName, pageW * 0.25f, 66f, brandP)
@@ -383,14 +412,14 @@ object InvoicePdfExporter {
             }
             headerBmp.recycle()
         }
+
         drawGoldWaveHeader(canvas, pageW, headerH)
 
-        // 3. Center Ornamental Plaque: «فاکتور فروش»
         var y = headerH + 22f
         drawOrnamentalPlaque(context, canvas, left, right, y, "فاکتور فروش")
         y += 28f
 
-        // 4. Two-Column Buyer & Invoice Meta Cards
+        // Buyer and invoice details
         if (showHeaderDetails) {
             val gap = 12f
             val rightBoxW = contentW * 0.41f
@@ -400,34 +429,47 @@ object InvoicePdfExporter {
             val pillH = 26f
             val pillGap = 7f
 
-            fun drawMetaCard(xL: Float, xR: Float, top: Float, h: Float, label: String, value: String) {
+            fun drawMetaCard(
+                xL: Float,
+                xR: Float,
+                top: Float,
+                h: Float,
+                label: String,
+                value: String
+            ) {
                 val rect = RectF(xL, top, xR, top + h)
                 fill.color = COLOR_CREAM_LIGHT
                 canvas.drawRoundRect(rect, 8f, 8f, fill)
                 canvas.drawRoundRect(rect, 8f, 8f, goldStroke)
 
-                val lblP = makeTextPaint(context, 8.2f, COLOR_BURGUNDY_DEEP, bold = true)
                 val valP = makeTextPaint(context, 9.2f, COLOR_INK, bold = true)
-                if (label.isNotEmpty()) {
-                    val text = "$label  $value"
-                    drawRtlText(canvas, text, xR - 10f, top + 6.5f, (xR - xL) - 20f, valP, maxLines = 1)
-                } else {
-                    drawRtlText(canvas, value, xR - 10f, top + 6.5f, (xR - xL) - 20f, valP, maxLines = 1)
-                }
-                lblP.reset()
+                val text = if (label.isNotEmpty()) "$label  $value" else value
+                drawRtlText(
+                    canvas, text, xR - 10f, top + 6.5f,
+                    (xR - xL) - 20f, valP, maxLines = 1
+                )
             }
 
-            // Right side: Invoice number & Date
-            drawMetaCard(rLeft, right, y, pillH, "شماره فاکتور:", PersianDate.toPersianDigits(inv.invoiceNumber))
-            drawMetaCard(rLeft, right, y + pillH + pillGap, pillH, "تاریخ:", PersianDate.toPersianDigits(inv.jalaliDate))
+            drawMetaCard(
+                rLeft, right, y, pillH,
+                "شماره فاکتور:",
+                PersianDate.toPersianDigits(inv.invoiceNumber)
+            )
+            drawMetaCard(
+                rLeft, right, y + pillH + pillGap, pillH,
+                "تاریخ:",
+                PersianDate.toPersianDigits(inv.jalaliDate)
+            )
 
-            // Left side: Buyer Name/Shop & Address/Phone
             val buyerLine = buildString {
                 append(inv.customerNameSnapshot)
                 if (inv.shopNameSnapshot.isNotBlank()) append("، ${inv.shopNameSnapshot}")
             }
+
             val contactLine = buildString {
-                if (inv.phoneSnapshot.isNotBlank()) append("تلفن: ${PersianDate.toPersianDigits(inv.phoneSnapshot)}")
+                if (inv.phoneSnapshot.isNotBlank()) {
+                    append("تلفن: ${PersianDate.toPersianDigits(inv.phoneSnapshot)}")
+                }
                 if (inv.addressSnapshot.isNotBlank()) {
                     if (isNotEmpty()) append("  |  ")
                     append(inv.addressSnapshot)
@@ -436,11 +478,10 @@ object InvoicePdfExporter {
 
             drawMetaCard(left, lRight, y, pillH, "خریدار:", buyerLine)
             drawMetaCard(left, lRight, y + pillH + pillGap, pillH, "", contactLine)
-
             y += pillH * 2 + pillGap + 14f
         }
 
-        // 5. Reference Gold-Bordered Items Table (RTL: ردیف | شرح کالا | وزن | قیمت هر کیلو | مبلغ)
+        // Items table
         val colIdxW = 36f
         val colQtyW = 74f
         val colPriceW = 104f
@@ -466,17 +507,15 @@ object InvoicePdfExporter {
         drawCenteredText(canvas, "قیمت هر کیلو (تومان)", xPriceR - colPriceW / 2f, y + thH / 2f, thP)
         drawCenteredText(canvas, "مبلغ (تومان)", xTotalR - colTotalW / 2f, y + thH / 2f, thP)
 
-        // Gold vertical lines inside header
         canvas.drawLine(xNameR, y, xNameR, y + thH, goldStroke)
         canvas.drawLine(xQtyR, y, xQtyR, y + thH, goldStroke)
         canvas.drawLine(xPriceR, y, xPriceR, y + thH, goldStroke)
         canvas.drawLine(xTotalR, y, xTotalR, y + thH, goldStroke)
         y += thH
 
-        // Minimum 5 rows always rendered for exact reference aesthetics
         val displayRows = if (pageNumber == 1) maxOf(5, pageItems.size) else pageItems.size
         val rowH = 30f
-        val cellP = makeTextPaint(context, 9.2f, COLOR_INK, bold = false)
+        val cellP = makeTextPaint(context, 9.2f, COLOR_INK)
         val cellBoldP = makeTextPaint(context, 9.4f, COLOR_BURGUNDY_DEEP, bold = true)
 
         for (idx in 0 until displayRows) {
@@ -486,12 +525,32 @@ object InvoicePdfExporter {
             canvas.drawLine(left, y + rowH, right, y + rowH, goldStroke)
 
             val cy = y + rowH / 2f
-            drawCenteredText(canvas, PersianDate.toPersianDigits((startIndex + idx).toString()), xIdxR - colIdxW / 2f, cy, cellBoldP)
+            drawCenteredText(
+                canvas,
+                PersianDate.toPersianDigits((startIndex + idx).toString()),
+                xIdxR - colIdxW / 2f,
+                cy,
+                cellBoldP
+            )
+
             if (item != null) {
-                drawRtlText(canvas, item.productNameSnapshot, xNameR - 8f, y + 8f, colNameW - 14f, cellBoldP, maxLines = 1)
-                drawCenteredText(canvas, PersianDate.formatKgInvoice(item.quantityKg), xQtyR - colQtyW / 2f, cy, cellP)
-                drawCenteredText(canvas, PersianDate.formatNumber(item.unitPrice), xPriceR - colPriceW / 2f, cy, cellP)
-                drawCenteredText(canvas, PersianDate.formatNumber(item.lineTotal), xTotalR - colTotalW / 2f, cy, cellBoldP)
+                drawRtlText(
+                    canvas, item.productNameSnapshot,
+                    xNameR - 8f, y + 8f, colNameW - 14f,
+                    cellBoldP, maxLines = 1
+                )
+                drawCenteredText(
+                    canvas, PersianDate.formatKgInvoice(item.quantityKg),
+                    xQtyR - colQtyW / 2f, cy, cellP
+                )
+                drawCenteredText(
+                    canvas, PersianDate.formatNumber(item.unitPrice),
+                    xPriceR - colPriceW / 2f, cy, cellP
+                )
+                drawCenteredText(
+                    canvas, PersianDate.formatNumber(item.lineTotal),
+                    xTotalR - colTotalW / 2f, cy, cellBoldP
+                )
             }
 
             canvas.drawLine(xNameR, y, xNameR, y + rowH, goldStroke)
@@ -500,12 +559,11 @@ object InvoicePdfExporter {
             canvas.drawLine(xTotalR, y, xTotalR, y + rowH, goldStroke)
             y += rowH
         }
-        // Outer gold table frame
-        canvas.drawRoundRect(RectF(left, tableTop, right, y), 7f, 7f, goldStroke)
 
+        canvas.drawRoundRect(RectF(left, tableTop, right, y), 7f, 7f, goldStroke)
         y += 18f
 
-        // 6. Payment Method Card + Alternating Burgundy/Cream Financial Summary
+        // Payment and financial summary
         if (showTotalsAndSignatures) {
             val payW = 164f
             val payLeft = right - payW
@@ -513,7 +571,6 @@ object InvoicePdfExporter {
             val sumLeft = left
             val sumRight = left + sumW
 
-            // Payment Method Box (Right side in RTL)
             val isUnpaid = inv.amountPaid <= 0L
             val isCash = !isUnpaid && inv.paymentMethod == PaymentMethod.CASH
             val isCard = !isUnpaid && inv.paymentMethod != PaymentMethod.CASH
@@ -527,6 +584,7 @@ object InvoicePdfExporter {
             fill.color = COLOR_BURGUNDY
             canvas.drawRoundRect(RectF(payLeft, y, right, y + 26f), 8f, 8f, fill)
             canvas.drawRect(RectF(payLeft, y + 14f, right, y + 26f), fill)
+
             val phP = makeTextPaint(context, 10f, COLOR_CREAM_LIGHT, bold = true)
             drawCenteredText(canvas, "نحوه پرداخت", (payLeft + right) / 2f, y + 13f, phP)
 
@@ -535,9 +593,11 @@ object InvoicePdfExporter {
                 val bx = payLeft + 14f
                 val by = optY - boxSize / 2f
                 val cbRect = RectF(bx, by, bx + boxSize, by + boxSize)
+
                 if (checked) {
                     fill.color = COLOR_BURGUNDY
                     canvas.drawRoundRect(cbRect, 3f, 3f, fill)
+
                     val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = COLOR_GOLD_LIGHT
                         strokeWidth = 2f
@@ -550,6 +610,7 @@ object InvoicePdfExporter {
                     fill.color = COLOR_CREAM_LIGHT
                     canvas.drawRoundRect(cbRect, 3f, 3f, fill)
                 }
+
                 val cbStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     strokeWidth = 1.2f
@@ -557,7 +618,11 @@ object InvoicePdfExporter {
                 }
                 canvas.drawRoundRect(cbRect, 3f, 3f, cbStroke)
 
-                val optP = makeTextPaint(context, 9.6f, if (checked) COLOR_BURGUNDY_DEEP else COLOR_INK, bold = checked)
+                val optP = makeTextPaint(
+                    context, 9.6f,
+                    if (checked) COLOR_BURGUNDY_DEEP else COLOR_INK,
+                    bold = checked
+                )
                 drawRtlText(canvas, label, right - 14f, optY - 8f, payW - 44f, optP, maxLines = 1)
             }
 
@@ -565,31 +630,75 @@ object InvoicePdfExporter {
             drawPayOption("کارت‌به‌کارت", isCard, y + 72f)
             drawPayOption("پرداخت نشده", isUnpaid, y + 98f)
 
-            // Center Gold Vertical Divider
             val midLineX = sumRight + 11f
             canvas.drawLine(midLineX, y + 4f, midLineX, y + payBoxH - 4f, goldStroke)
 
-            // Financial Totals Table (Left side in RTL)
-            data class SumRow(val label: String, val value: String, val burgundy: Boolean, val valColor: Int? = null)
+            data class SumRow(
+                val label: String,
+                val value: String,
+                val burgundy: Boolean,
+                val valColor: Int? = null
+            )
+
             val sumRows = buildList {
                 add(SumRow("جمع کل", PersianDate.formatNumber(inv.subtotal), true))
-                add(SumRow("تخفیف", if (inv.discount > 0L) PersianDate.formatNumber(inv.discount) else "—", false))
+                add(
+                    SumRow(
+                        "تخفیف",
+                        if (inv.discount > 0L) PersianDate.formatNumber(inv.discount) else "—",
+                        false
+                    )
+                )
+
                 if (inv.extraCost > 0L) {
                     add(SumRow("هزینه اضافی", PersianDate.formatNumber(inv.extraCost), true))
                 }
-                if (inv.previousBalance > 0L) {
-                    add(SumRow("بدهی قبلی", PersianDate.formatNumber(inv.previousBalance), false, COLOR_BURGUNDY))
+
+                when {
+                    inv.previousBalance > 0L -> {
+                        add(
+                            SumRow(
+                                "بدهی قبلی",
+                                PersianDate.formatNumber(inv.previousBalance),
+                                false,
+                                COLOR_BURGUNDY
+                            )
+                        )
+                    }
+                    inv.previousBalance < 0L -> {
+                        add(
+                            SumRow(
+                                "اعتبار قبلی مشتری",
+                                PersianDate.formatNumber(abs(inv.previousBalance)),
+                                false,
+                                COLOR_GREEN
+                            )
+                        )
+                    }
                 }
-                add(SumRow("مبلغ پرداخت‌شده", if (inv.amountPaid > 0L) PersianDate.formatNumber(inv.amountPaid) else "—", true))
+
+                add(
+                    SumRow(
+                        "مبلغ پرداخت‌شده",
+                        if (inv.amountPaid > 0L) PersianDate.formatNumber(inv.amountPaid) else "—",
+                        true
+                    )
+                )
+
                 val debtLbl = when {
                     inv.remainingDebt > 0L -> "مانده حساب"
                     inv.remainingDebt == 0L -> "تسویه شده"
                     else -> "بستانکاری"
                 }
+
                 add(
                     SumRow(
                         debtLbl,
-                        if (inv.remainingDebt == 0L) "۰" else PersianDate.formatNumber(abs(inv.remainingDebt)),
+                        if (inv.remainingDebt == 0L) {
+                            "۰"
+                        } else {
+                            PersianDate.formatNumber(abs(inv.remainingDebt))
+                        },
                         false,
                         if (inv.remainingDebt > 0L) COLOR_RED_ACCENT else COLOR_GREEN
                     )
@@ -599,6 +708,7 @@ object InvoicePdfExporter {
             val sRowH = (payBoxH / sumRows.size.toFloat()).coerceAtLeast(22f)
             var sy = y
             val midCol = sumLeft + sumW * 0.48f
+
             sumRows.forEach { row ->
                 fill.color = if (row.burgundy) COLOR_BURGUNDY else COLOR_CREAM_ALT
                 canvas.drawRect(RectF(sumLeft, sy, sumRight, sy + sRowH), fill)
@@ -608,55 +718,102 @@ object InvoicePdfExporter {
                 val vCol = row.valColor ?: if (row.burgundy) COLOR_CREAM_LIGHT else COLOR_BURGUNDY_DEEP
                 val lp = makeTextPaint(context, 9.8f, lCol, bold = true)
                 val vp = makeTextPaint(context, 11f, vCol, bold = true)
+
                 drawCenteredText(canvas, row.label, (midCol + sumRight) / 2f, sy + sRowH / 2f, lp)
                 drawCenteredText(canvas, row.value, (sumLeft + midCol) / 2f, sy + sRowH / 2f, vp)
                 sy += sRowH
             }
+
             canvas.drawLine(midCol, y, midCol, sy, goldStroke)
             canvas.drawRoundRect(RectF(sumLeft, y, sumRight, sy), 8f, 8f, goldStroke)
 
             y = maxOf(sy, y + payBoxH) + 12f
 
-            // Amount in Persian words strip
+            // Amount in Persian words, including customer credit
             val wordsH = 26f
             val wordsRect = RectF(left, y, right, y + wordsH)
             fill.color = COLOR_GOLD_SOFT
             canvas.drawRoundRect(wordsRect, 7f, 7f, fill)
             canvas.drawRoundRect(wordsRect, 7f, 7f, goldStroke)
+
             val wp = makeTextPaint(context, 8.8f, COLOR_BURGUNDY_DEEP, bold = true)
-            drawRtlText(canvas, "مبلغ قابل پرداخت به حروف: ${PersianDate.numberToPersianWords(inv.finalPayable)}", right - 10f, y + 6.5f, contentW - 20f, wp, maxLines = 1)
+            val wordsLabel = if (inv.finalPayable < 0L) {
+                "اعتبار مشتری به حروف:"
+            } else {
+                "مبلغ قابل پرداخت به حروف:"
+            }
+            val wordsAmount = if (inv.finalPayable == Long.MIN_VALUE) {
+                Long.MAX_VALUE
+            } else {
+                abs(inv.finalPayable)
+            }
+            val wordsValue = PersianDate.numberToPersianWords(wordsAmount)
+
+            drawRtlText(
+                canvas,
+                "$wordsLabel $wordsValue",
+                right - 10f,
+                y + 6.5f,
+                contentW - 20f,
+                wp,
+                maxLines = 1
+            )
             y += wordsH + 14f
 
             if (inv.notes.isNotBlank()) {
                 val np = makeTextPaint(context, 8.4f, COLOR_MUTED)
-                y += drawRtlText(canvas, "یادداشت: ${inv.notes}", right - 6f, y, contentW - 12f, np, maxLines = 2) + 8f
+                y += drawRtlText(
+                    canvas,
+                    "یادداشت: ${inv.notes}",
+                    right - 6f,
+                    y,
+                    contentW - 12f,
+                    np,
+                    maxLines = 2
+                ) + 8f
             }
 
-            // 7. Stamp & Thank-You Signature Area
+            // Stamp and signature
             val footerH = 44f
-            val stampAreaY = y.coerceAtMost(canvasHeight - footerH - 125f)
+            val footerTop = canvasHeight - footerH
+            val stampAreaY = y + 4f
 
-            // Left: Official Transparent Blue Oval Stamp (Cow + Chicken + Laurel Wreaths)
             val stampBmp = loadBitmapSafe(context, R.drawable.img_sama_stamp)
             if (stampBmp != null) {
                 val targetW = 188f
                 val aspect = stampBmp.height.toFloat() / stampBmp.width.toFloat()
                 val targetH = targetW * aspect
+
                 canvas.save()
-                canvas.rotate(-4f, left + targetW / 2f + 6f, stampAreaY + targetH / 2f)
+                canvas.rotate(
+                    -4f,
+                    left + targetW / 2f + 6f,
+                    stampAreaY + targetH / 2f
+                )
                 canvas.drawBitmap(
                     stampBmp,
                     null,
-                    RectF(left + 6f, stampAreaY, left + 6f + targetW, stampAreaY + targetH),
+                    RectF(
+                        left + 6f,
+                        stampAreaY,
+                        left + 6f + targetW,
+                        stampAreaY + targetH
+                    ),
                     Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 )
                 canvas.restore()
                 stampBmp.recycle()
             }
 
-            // Right: «با سپاس از اعتماد شما» + swooping crimson line + seller signature
             val thanksP = makeTextPaint(context, 18.5f, COLOR_BURGUNDY, bold = true)
-            drawCenteredText(canvas, "با سپاس از اعتماد شما", right - 125f, stampAreaY + 32f, thanksP)
+            drawCenteredText(
+                canvas,
+                "با سپاس از اعتماد شما",
+                right - 125f,
+                stampAreaY + 32f,
+                thanksP
+            )
+
             val flourish = Path().apply {
                 moveTo(right - 22f, stampAreaY + 46f)
                 quadTo(right - 130f, stampAreaY + 40f, right - 240f, stampAreaY + 62f)
@@ -667,21 +824,36 @@ object InvoicePdfExporter {
                 color = COLOR_BURGUNDY
             }
             canvas.drawPath(flourish, flourishPaint)
+
             val sigLblP = makeTextPaint(context, 8.8f, COLOR_MUTED, bold = true)
-            drawCenteredText(canvas, "مهر و امضای فروشنده", right - 125f, stampAreaY + 72f, sigLblP)
+            drawCenteredText(
+                canvas,
+                "مهر و امضای فروشنده",
+                right - 125f,
+                stampAreaY + 72f,
+                sigLblP
+            )
         }
 
-        // 8. Luxury Gold-Arch & Deep Burgundy Footer Bar
+        // Footer
         val footerH = 42f
         drawGoldWaveFooter(canvas, pageW, canvasHeight, footerH)
+
         val fTextY = canvasHeight - 20f
         val sloganF = makeTextPaint(context, 9.2f, COLOR_GOLD_LIGHT, bold = true)
-        val contactF = makeTextPaint(context, 8.6f, COLOR_CREAM_LIGHT, bold = false)
-        drawCenteredText(canvas, "کیفیت برتر، سلامت بیشتر", right - 74f, fTextY, sloganF)
+        val contactF = makeTextPaint(context, 8.6f, COLOR_CREAM_LIGHT)
+
+        drawCenteredText(canvas, OFFICIAL_SLOGAN, right - 74f, fTextY, sloganF)
         drawCenteredText(canvas, "|", right - 148f, fTextY, sloganF)
         drawCenteredText(canvas, settings.address, pageW / 2f + 16f, fTextY, contactF)
         drawCenteredText(canvas, "|", left + 128f, fTextY, sloganF)
-        drawCenteredText(canvas, PersianDate.toPersianDigits(settings.phone), left + 74f, fTextY, sloganF)
+        drawCenteredText(
+            canvas,
+            PersianDate.toPersianDigits(settings.phone),
+            left + 74f,
+            fTextY,
+            sloganF
+        )
 
         if (totalPages > 1) {
             val pgP = makeTextPaint(context, 7.6f, COLOR_GOLD_LIGHT)
@@ -701,7 +873,10 @@ object InvoicePdfExporter {
         settings: BusinessSettingsEntity
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "Gozaresh_Mali_${PersianDate.todayString().replace('/', '-')}.pdf")
+        val file = File(
+            dir,
+            "Gozaresh_Mali_${PersianDate.todayString().replace('/', '-')}.pdf"
+        )
 
         val doc = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -718,28 +893,59 @@ object InvoicePdfExporter {
             color = COLOR_GOLD_BORDER
         }
 
-        // Cream background
         canvas.drawColor(COLOR_CREAM)
 
-        // Luxury burgundy header
         val headerH = 88f
-        fill.shader = LinearGradient(0f, 0f, PAGE_WIDTH.toFloat(), headerH, COLOR_BURGUNDY_BRIGHT, COLOR_BURGUNDY_DEEP, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(
+            0f,
+            0f,
+            PAGE_WIDTH.toFloat(),
+            headerH,
+            COLOR_BURGUNDY_BRIGHT,
+            COLOR_BURGUNDY_DEEP,
+            Shader.TileMode.CLAMP
+        )
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), headerH, fill)
         fill.shader = null
         drawGoldWaveHeader(canvas, PAGE_WIDTH.toFloat(), headerH)
 
         val hTitle = makeTextPaint(context, 17f, COLOR_GOLD_LIGHT, bold = true)
         val hSub = makeTextPaint(context, 9.2f, COLOR_CREAM_LIGHT)
-        drawRtlText(canvas, "گزارش جامع مالی — ${settings.businessName}", right - 8f, 18f, contentW - 16f, hTitle, maxLines = 1)
-        drawRtlText(canvas, "تاریخ تهیه گزارش: ${PersianDate.todayPersianLong()}", right - 8f, 48f, contentW - 16f, hSub, maxLines = 1)
+
+        drawRtlText(
+            canvas,
+            "گزارش جامع مالی - ${settings.businessName}",
+            right - 8f,
+            18f,
+            contentW - 16f,
+            hTitle,
+            maxLines = 1
+        )
+        drawRtlText(
+            canvas,
+            "تاریخ تهیه گزارش: ${PersianDate.todayPersianLong()}",
+            right - 8f,
+            48f,
+            contentW - 16f,
+            hSub,
+            maxLines = 1
+        )
 
         var y = headerH + 22f
         drawOrnamentalPlaque(context, canvas, left, right, y, "خلاصه مالی")
         y += 30f
 
         val rows = listOf(
-            Triple("فروش امروز (${PersianDate.toPersianDigits(summary.todayInvoiceCount.toString())} فاکتور)", PersianDate.formatToman(summary.todaySales), COLOR_CREAM_LIGHT),
-            Triple("فروش ماه جاری (${PersianDate.toPersianDigits(summary.monthInvoiceCount.toString())} فاکتور)", PersianDate.formatToman(summary.monthSales), COLOR_CREAM_ALT),
+            Triple(
+                "فروش امروز (${PersianDate.toPersianDigits(summary.todayInvoiceCount.toString())} فاکتور)",
+                PersianDate.formatToman(summary.todaySales),
+                COLOR_CREAM_LIGHT
+            ),
+            Triple(
+                "فروش ماه جاری (${PersianDate.toPersianDigits(summary.monthInvoiceCount.toString())} فاکتور)",
+                PersianDate.formatToman(summary.monthSales),
+                COLOR_CREAM_ALT
+            ),
             Triple("کل فروش ثبت‌شده", PersianDate.formatToman(summary.totalSales), COLOR_CREAM_LIGHT),
             Triple("کل خرید از تأمین‌کنندگان", PersianDate.formatToman(summary.totalPurchases), COLOR_CREAM_ALT),
             Triple("سود ناخالص تقریبی (فروش - بهای تمام‌شده)", PersianDate.formatToman(summary.grossProfit), COLOR_GREEN_SOFT),
@@ -756,26 +962,74 @@ object InvoicePdfExporter {
             fill.color = bg
             canvas.drawRoundRect(rect, 9f, 9f, fill)
             canvas.drawRoundRect(rect, 9f, 9f, goldStroke)
+
             val lp = makeTextPaint(context, 9.8f, COLOR_INK, bold = true)
             val vp = makeTextPaint(context, 10.5f, COLOR_BURGUNDY_DEEP, bold = true)
-            drawRtlText(canvas, title, right - 14f, y + 11f, contentW * 0.56f, lp, maxLines = 1)
-            drawRtlText(canvas, amount, left + 14f + contentW * 0.40f, y + 11f, contentW * 0.40f, vp, alignment = Layout.Alignment.ALIGN_OPPOSITE, maxLines = 1)
+
+            drawRtlText(
+                canvas,
+                title,
+                right - 14f,
+                y + 11f,
+                contentW * 0.56f,
+                lp,
+                maxLines = 1
+            )
+            drawRtlText(
+                canvas,
+                amount,
+                left + 14f + contentW * 0.40f,
+                y + 11f,
+                contentW * 0.40f,
+                vp,
+                alignment = Layout.Alignment.ALIGN_OPPOSITE,
+                maxLines = 1
+            )
             y += rowH + 9f
         }
 
-        val netWorth = summary.totalLiquidBalance + summary.totalCustomerReceivables + summary.inventoryValue - summary.totalSupplierPayables
+        val netWorth = summary.totalLiquidBalance +
+            summary.totalCustomerReceivables +
+            summary.inventoryValue -
+            summary.totalSupplierPayables
+
         val netRect = RectF(left, y + 8f, right, y + 66f)
         fill.color = COLOR_BURGUNDY
         canvas.drawRoundRect(netRect, 12f, 12f, fill)
         canvas.drawRoundRect(netRect, 12f, 12f, goldStroke)
+
         val nlP = makeTextPaint(context, 10.5f, COLOR_CREAM_LIGHT, bold = true)
         val nvP = makeTextPaint(context, 13f, COLOR_GOLD_LIGHT, bold = true)
-        drawRtlText(canvas, "خالص وضعیت مالی (صندوق + بانک + مطالبات + انبار - بدهی)", right - 16f, y + 24f, contentW * 0.64f, nlP, maxLines = 1)
-        drawRtlText(canvas, PersianDate.formatToman(netWorth), left + 16f + contentW * 0.32f, y + 22f, contentW * 0.32f, nvP, alignment = Layout.Alignment.ALIGN_OPPOSITE, maxLines = 1)
+
+        drawRtlText(
+            canvas,
+            "خالص وضعیت مالی (صندوق + بانک + مطالبات + انبار - بدهی)",
+            right - 16f,
+            y + 24f,
+            contentW * 0.64f,
+            nlP,
+            maxLines = 1
+        )
+        drawRtlText(
+            canvas,
+            PersianDate.formatToman(netWorth),
+            left + 16f + contentW * 0.32f,
+            y + 22f,
+            contentW * 0.32f,
+            nvP,
+            alignment = Layout.Alignment.ALIGN_OPPOSITE,
+            maxLines = 1
+        )
 
         drawGoldWaveFooter(canvas, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), 40f)
         val footP = makeTextPaint(context, 9f, COLOR_GOLD_LIGHT, bold = true)
-        drawCenteredText(canvas, "کیفیت برتر، سلامت بیشتر  |  ${PersianDate.toPersianDigits(settings.phone)}", PAGE_WIDTH / 2f, PAGE_HEIGHT - 18f, footP)
+        drawCenteredText(
+            canvas,
+            "$OFFICIAL_SLOGAN  |  ${PersianDate.toPersianDigits(settings.phone)}",
+            PAGE_WIDTH / 2f,
+            PAGE_HEIGHT - 18f,
+            footP
+        )
 
         doc.finishPage(page)
         FileOutputStream(file).use { doc.writeTo(it) }
@@ -783,22 +1037,42 @@ object InvoicePdfExporter {
         file
     }
 
-    fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    fun shareFile(
+        context: Context,
+        file: File,
+        mimeType: String,
+        chooserTitle: String
+    ) {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+
         val chooser = Intent.createChooser(intent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+
         context.startActivity(chooser)
     }
 
-    fun printPdfFile(context: Context, file: File, jobName: String) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
+    fun printPdfFile(
+        context: Context,
+        file: File,
+        jobName: String
+    ) {
+        val printManager = context.getSystemService(
+            Context.PRINT_SERVICE
+        ) as PrintManager
+
         val adapter = object : PrintDocumentAdapter() {
+
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
                 newAttributes: PrintAttributes?,
@@ -810,10 +1084,12 @@ object InvoicePdfExporter {
                     callback?.onLayoutCancelled()
                     return
                 }
+
                 val info = PrintDocumentInfo.Builder(file.name)
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
                     .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
                     .build()
+
                 callback?.onLayoutFinished(info, true)
             }
 
@@ -827,6 +1103,7 @@ object InvoicePdfExporter {
                     callback?.onWriteFailed("مقصد چاپ در دسترس نیست.")
                     return
                 }
+
                 try {
                     FileInputStream(file).use { input ->
                         FileOutputStream(destination.fileDescriptor).use { output ->
@@ -839,10 +1116,12 @@ object InvoicePdfExporter {
                 }
             }
         }
+
         val attrs = PrintAttributes.Builder()
             .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
             .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
             .build()
+
         printManager.print(jobName, adapter, attrs)
     }
 }
