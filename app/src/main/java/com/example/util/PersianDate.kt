@@ -47,9 +47,7 @@ object PersianDate {
         ).formatSlash()
     }
 
-    /**
-     * Exact Gregorian to Jalali conversion (JDF algorithm).
-     */
+    /** Gregorian to Jalali conversion using the JDF algorithm. */
     fun gregorianToJalali(gy: Int, gm: Int, gd: Int): JalaliDateParts {
         val gdm = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
         val gy2 = if (gm > 2) gy + 1 else gy
@@ -125,9 +123,24 @@ object PersianDate {
         } else todayParts()
     }
 
+    /** Returns the Jalali Saturday that begins the week containing the given date. */
+    fun startOfJalaliWeek(jalaliDate: String): String {
+        val date = parseJalali(jalaliDate)
+        val calendar = Calendar.getInstance().apply {
+            timeInMillis = jalaliToMillis(date.year, date.month, date.day)
+        }
+        val daysSinceSaturday =
+            (calendar.get(Calendar.DAY_OF_WEEK) - Calendar.SATURDAY + 7) % 7
+        calendar.add(Calendar.DAY_OF_MONTH, -daysSinceSaturday)
+        return fromMillis(calendar.timeInMillis)
+    }
+
     fun isJalaliLeapYear(year: Int): Boolean {
         val mod = ((year + 2346) % 2820) % 128
-        return intArrayOf(0, 4, 8, 12, 16, 20, 24, 29, 33, 37, 41, 45, 49, 53, 57, 62, 66, 70, 74, 78, 82, 86, 90, 95, 99, 103, 107, 111, 115, 119, 124).contains(mod)
+        return intArrayOf(
+            0, 4, 8, 12, 16, 20, 24, 29, 33, 37, 41, 45, 49, 53, 57, 62,
+            66, 70, 74, 78, 82, 86, 90, 95, 99, 103, 107, 111, 115, 119, 124
+        ).contains(mod)
     }
 
     fun daysInJalaliMonth(year: Int, month: Int): Int = when {
@@ -183,19 +196,11 @@ object PersianDate {
         return sign + toPersianDigits(formatted)
     }
 
-    /**
-     * Invoice table weight format: preserves up to 3 decimal places when needed,
-     * and shows crisp 2-decimal precision for whole/round weights (like ۲۰.۰۰).
-     */
+    /** Invoice weight format with exactly two decimal places. */
     fun formatKgInvoice(kg: Double): String {
         val isNegative = kg < -0.0001
         val absVal = abs(kg)
-        val threeDec = String.format(Locale.US, "%.3f", absVal)
-        val formatted = if (threeDec.endsWith("0")) {
-            String.format(Locale.US, "%.2f", absVal)
-        } else {
-            threeDec
-        }
+        val formatted = String.format(Locale.US, "%.2f", absVal)
         val sign = if (isNegative) "-" else ""
         return sign + toPersianDigits(formatted)
     }
