@@ -66,7 +66,11 @@ class ProteinSamaViewModel(application: Application) : AndroidViewModel(applicat
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            FinancialSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            FinancialSummary(
+    0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0
+)
         )
 
     private val _message = MutableStateFlow<UiMessage?>(null)
