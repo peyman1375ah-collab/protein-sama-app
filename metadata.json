@@ -1,0 +1,6 @@
+{
+  "name": "پخش پروتئین سما",
+  "description": "نرم‌افزار حسابداری حرفه‌ای و آفلاین پخش گوشت، مرغ و فرآورده‌های پروتئینی با صدور فاکتور PDF، مدیریت انبار، افراد، دریافت و پرداخت و گزارشات مالی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

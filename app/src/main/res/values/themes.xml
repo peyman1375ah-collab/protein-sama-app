@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sama_cream_bg">#FBF4E4</color>
+    <color name="sama_burgundy_dark">#52040A</color>
+    <style name="Theme.ProteinSama" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sama_cream_bg</item>
+        <item name="android:statusBarColor">@color/sama_burgundy_dark</item>
+    </style>
+</resources>
