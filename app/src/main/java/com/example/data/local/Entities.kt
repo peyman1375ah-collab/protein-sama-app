@@ -230,5 +230,8 @@ data class BusinessSettingsEntity(
     val nextPurchaseSeq: Int = 2001,
     val nextPaymentSeq: Int = 3001,
     val initialCashBalance: Long = 0L,
-    val initialBankBalance: Long = 0L
+    val initialBankBalance: Long = 0L,
+    val bankAccountOwner: String = "پیمان احمدی",
+    val bankCardNumber: String = "5047061157750619",
+    val bankShebaNumber: String = "IR320610000007001028458103"
 )
