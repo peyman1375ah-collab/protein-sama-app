@@ -22,7 +22,7 @@ import com.example.util.PersianDate
         PaymentEntity::class,
         BusinessSettingsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(AppConverters::class)
@@ -49,7 +49,8 @@ abstract class ProteinSamaDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE payments ADD COLUMN clientRequestId TEXT")
                 db.execSQL("ALTER TABLE business_settings ADD COLUMN slogan TEXT NOT NULL DEFAULT 'پروتئین سما، انتخاب مطمئن شما'")
                 db.execSQL("ALTER TABLE business_settings ADD COLUMN initialBankBalance INTEGER NOT NULL DEFAULT 0")
-                // Backfill unitCostSnapshot from products' current purchasePrice for existing historical items
+
+                // Backfill unitCostSnapshot from products' current purchasePrice for existing historical items.
                 db.execSQL(
                     """
                     UPDATE sales_invoice_items
@@ -63,6 +64,24 @@ abstract class ProteinSamaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds bank details to existing business settings without deleting
+         * any customer, supplier, product, invoice, purchase or payment data.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE business_settings ADD COLUMN bankAccountOwner TEXT NOT NULL DEFAULT 'پیمان احمدی'"
+                )
+                db.execSQL(
+                    "ALTER TABLE business_settings ADD COLUMN bankCardNumber TEXT NOT NULL DEFAULT '5047061157750619'"
+                )
+                db.execSQL(
+                    "ALTER TABLE business_settings ADD COLUMN bankShebaNumber TEXT NOT NULL DEFAULT 'IR320610000007001028458103'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ProteinSamaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -70,7 +89,7 @@ abstract class ProteinSamaDatabase : RoomDatabase() {
                     ProteinSamaDatabase::class.java,
                     "protein_sama_accounting.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .addCallback(SeedCallback())
                     .build()
                     .also { INSTANCE = it }
@@ -111,11 +130,14 @@ private suspend fun seedInitialSampleData(db: ProteinSamaDatabase) {
             nextPurchaseSeq = 2004,
             nextPaymentSeq = 3004,
             initialCashBalance = 15_000_000L,
-            initialBankBalance = 30_000_000L
+            initialBankBalance = 30_000_000L,
+            bankAccountOwner = "پیمان احمدی",
+            bankCardNumber = "5047061157750619",
+            bankShebaNumber = "IR320610000007001028458103"
         )
     )
 
-    // Sample Customers & Suppliers (realistic Persian meat distribution entities)
+    // Sample Customers & Suppliers
     val c1 = db.partyDao().insert(
         PartyEntity(
             name = "مهدی رضایی",
@@ -172,7 +194,7 @@ private suspend fun seedInitialSampleData(db: ProteinSamaDatabase) {
         )
     )
 
-    // Sample Products (including exact requested cuts)
+    // Sample Products
     val pChickenWhole = db.productDao().insert(
         ProductEntity(
             name = "مرغ کامل کشتار روز",
