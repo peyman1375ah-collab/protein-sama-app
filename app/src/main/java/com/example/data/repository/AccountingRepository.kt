@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import androidx.room.withTransaction
 import com.example.data.local.*
+import com.example.util.PersianDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlin.math.roundToLong
@@ -12,8 +13,12 @@ data class DraftInvoiceItem(
     val quantityKg: Double,
     val unitPrice: Long
 ) {
-    val safeQuantityKg: Double get() = ((quantityKg * 1000.0).roundToLong() / 1000.0)
-    val lineTotal: Long get() = (safeQuantityKg * unitPrice).roundToLong()
+    // تمام وزن‌های فاکتور با دقت دو رقم اعشار نگهداری می‌شوند.
+    val safeQuantityKg: Double
+        get() = ((quantityKg * 100.0).roundToLong() / 100.0)
+
+    val lineTotal: Long
+        get() = (safeQuantityKg * unitPrice).roundToLong()
 }
 
 data class InventoryRow(
@@ -36,9 +41,14 @@ data class PartyBalanceSummary(
 data class FinancialSummary(
     val todaySales: Long,
     val todayInvoiceCount: Int,
+    val weekSales: Long,
+    val weekInvoiceCount: Int,
     val monthSales: Long,
     val monthInvoiceCount: Int,
+    val yearSales: Long,
+    val yearInvoiceCount: Int,
     val totalCustomerReceivables: Long,
+    val totalCustomerCredits: Long,
     val totalSupplierPayables: Long,
     val totalSales: Long,
     val totalPurchases: Long,
@@ -65,7 +75,7 @@ data class LedgerEntry(
     val epochMillis: Long,
     val title: String,
     val subtitle: String,
-    val deltaAmount: Long, // positive = debt/payable grows, negative = settled
+    val deltaAmount: Long,
     val kind: LedgerKind
 )
 
@@ -74,8 +84,8 @@ enum class LedgerKind {
 }
 
 /**
- * Clean MVVM Repository backed by Room SQLite with atomic database transactions.
- * Structured cleanly for future cloud sync / multi-user backup extensions.
+ * Repository محلی برنامه پروتئین سما بر پایه Room.
+ * اطلاعات فقط روی همین دستگاه نگهداری می‌شوند.
  */
 class AccountingRepository(private val db: ProteinSamaDatabase) {
     private val partyDao = db.partyDao()
@@ -101,13 +111,16 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         val soldMap = items.groupBy { it.productId }
             .mapValues { (_, list) -> list.sumOf { it.quantityKg } }
 
-        prods.map { p ->
-            val bought = purchasedMap[p.id] ?: 0.0
-            val sold = soldMap[p.id] ?: 0.0
-            val current = ((p.initialStockKg + bought - sold) * 1000.0).roundToLong() / 1000.0
-            val value = (current.coerceAtLeast(0.0) * p.purchasePrice).roundToLong()
+        prods.map { product ->
+            val boughtRaw = purchasedMap[product.id] ?: 0.0
+            val soldRaw = soldMap[product.id] ?: 0.0
+            val bought = roundKg(boughtRaw)
+            val sold = roundKg(soldRaw)
+            val current = roundKg(product.initialStockKg + boughtRaw - soldRaw)
+            val value = (current.coerceAtLeast(0.0) * product.purchasePrice).roundToLong()
+
             InventoryRow(
-                product = p,
+                product = product,
                 purchasedKg = bought,
                 soldKg = sold,
                 currentStockKg = current,
@@ -124,27 +137,33 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         val payByParty = paymentList.groupBy { it.partyId }
 
         partyList.map { party ->
-            val custOpening = if (party.type == PartyType.CUSTOMER || party.type == PartyType.BOTH) {
-                party.openingBalance
-            } else 0L
-            val suppOpening = if (party.type == PartyType.SUPPLIER) {
-                party.openingBalance
-            } else 0L
+            val customerOpening =
+                if (party.type == PartyType.CUSTOMER || party.type == PartyType.BOTH) {
+                    party.openingBalance
+                } else 0L
 
-            val invNet = invByCustomer[party.id]?.sumOf { it.invoice.invoiceTotal - it.invoice.amountPaid } ?: 0L
-            val recvPayments = payByParty[party.id]
+            val supplierOpening =
+                if (party.type == PartyType.SUPPLIER) party.openingBalance else 0L
+
+            val invoiceNet = invByCustomer[party.id]
+                ?.sumOf { it.invoice.invoiceTotal - it.invoice.amountPaid } ?: 0L
+
+            val receivedPayments = payByParty[party.id]
                 ?.filter { it.type == PaymentType.RECEIVE_FROM_CUSTOMER }
                 ?.sumOf { it.amount } ?: 0L
 
-            val purchNet = purchBySupplier[party.id]?.sumOf { it.totalCost - it.amountPaid } ?: 0L
+            val purchaseNet = purchBySupplier[party.id]
+                ?.sumOf { it.totalCost - it.amountPaid } ?: 0L
+
             val paidPayments = payByParty[party.id]
                 ?.filter { it.type == PaymentType.PAY_TO_SUPPLIER }
                 ?.sumOf { it.amount } ?: 0L
 
+            // مانده منفی مشتری، اعتبار اوست و عمداً حذف یا صفر نمی‌شود.
             PartyBalanceSummary(
                 party = party,
-                customerReceivable = custOpening + invNet - recvPayments,
-                supplierPayable = suppOpening + purchNet - paidPayments
+                customerReceivable = customerOpening + invoiceNet - receivedPayments,
+                supplierPayable = supplierOpening + purchaseNet - paidPayments
             )
         }
     }
@@ -155,58 +174,120 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         @Suppress("UNCHECKED_CAST")
         val balances = args[0] as List<PartyBalanceSummary>
         @Suppress("UNCHECKED_CAST")
-        val invList = args[1] as List<SalesInvoiceWithItems>
+        val invoiceList = args[1] as List<SalesInvoiceWithItems>
         @Suppress("UNCHECKED_CAST")
-        val purchList = args[2] as List<PurchaseEntity>
+        val purchaseList = args[2] as List<PurchaseEntity>
         @Suppress("UNCHECKED_CAST")
-        val payList = args[3] as List<PaymentEntity>
+        val paymentList = args[3] as List<PaymentEntity>
         @Suppress("UNCHECKED_CAST")
-        val invRows = args[4] as List<InventoryRow>
-        val sett = args[5] as BusinessSettingsEntity?
+        val inventoryList = args[4] as List<InventoryRow>
+        val businessSettings = args[5] as BusinessSettingsEntity?
 
-        val monthPrefix = todayJalali.take(7) // yyyy/MM
-        val todayInvoices = invList.filter { it.invoice.jalaliDate == todayJalali }
-        val monthInvoices = invList.filter { it.invoice.jalaliDate.startsWith(monthPrefix) }
+        val normalizedToday = normalizeJalaliDate(todayJalali)
+        val weekStart = normalizeJalaliDate(PersianDate.startOfJalaliWeek(todayJalali))
+        val monthPrefix = normalizedToday.take(7)
+        val yearPrefix = normalizedToday.take(4)
 
-        val totalSales = invList.sumOf { it.invoice.invoiceTotal }
-        val totalPurchases = purchList.sumOf { it.totalCost }
+        // گزارش فروش بر اساس تاریخ صدور فاکتور است، نه تاریخ دریافت وجه.
+        val todayInvoices = invoiceList.filter {
+            normalizeJalaliDate(it.invoice.jalaliDate) == normalizedToday
+        }
+        val weekInvoices = invoiceList.filter {
+            val date = normalizeJalaliDate(it.invoice.jalaliDate)
+            date >= weekStart && date <= normalizedToday
+        }
+        val monthInvoices = invoiceList.filter {
+            normalizeJalaliDate(it.invoice.jalaliDate).startsWith(monthPrefix)
+        }
+        val yearInvoices = invoiceList.filter {
+            normalizeJalaliDate(it.invoice.jalaliDate).startsWith(yearPrefix)
+        }
 
-        // Separate Cash vs Bank balances accurately
-        val invCashIn = invList.filter { it.invoice.paymentMethod == PaymentMethod.CASH }.sumOf { it.invoice.amountPaid }
-        val invBankIn = invList.filter { it.invoice.paymentMethod != PaymentMethod.CASH }.sumOf { it.invoice.amountPaid }
-        val payCashIn = payList.filter { it.type == PaymentType.RECEIVE_FROM_CUSTOMER && it.method == PaymentMethod.CASH }.sumOf { it.amount }
-        val payBankIn = payList.filter { it.type == PaymentType.RECEIVE_FROM_CUSTOMER && it.method != PaymentMethod.CASH }.sumOf { it.amount }
+        val totalSales = invoiceList.sumOf { it.invoice.invoiceTotal }
+        val totalPurchases = purchaseList.sumOf { it.totalCost }
 
-        val purchCashOut = purchList.filter { it.paymentMethod == PaymentMethod.CASH }.sumOf { it.amountPaid }
-        val purchBankOut = purchList.filter { it.paymentMethod != PaymentMethod.CASH }.sumOf { it.amountPaid }
-        val payCashOut = payList.filter { it.type == PaymentType.PAY_TO_SUPPLIER && it.method == PaymentMethod.CASH }.sumOf { it.amount }
-        val payBankOut = payList.filter { it.type == PaymentType.PAY_TO_SUPPLIER && it.method != PaymentMethod.CASH }.sumOf { it.amount }
+        val invoiceCashIn = invoiceList
+            .filter { it.invoice.paymentMethod == PaymentMethod.CASH }
+            .sumOf { it.invoice.amountPaid }
+        val invoiceBankIn = invoiceList
+            .filter { it.invoice.paymentMethod != PaymentMethod.CASH }
+            .sumOf { it.invoice.amountPaid }
 
-        val totalCollections = invCashIn + invBankIn + payCashIn + payBankIn
-        val totalPayments = purchCashOut + purchBankOut + payCashOut + payBankOut
+        val paymentCashIn = paymentList
+            .filter {
+                it.type == PaymentType.RECEIVE_FROM_CUSTOMER &&
+                    it.method == PaymentMethod.CASH
+            }.sumOf { it.amount }
+        val paymentBankIn = paymentList
+            .filter {
+                it.type == PaymentType.RECEIVE_FROM_CUSTOMER &&
+                    it.method != PaymentMethod.CASH
+            }.sumOf { it.amount }
 
-        val cashBalance = (sett?.initialCashBalance ?: 0L) + invCashIn + payCashIn - purchCashOut - payCashOut
-        val bankBalance = (sett?.initialBankBalance ?: 0L) + invBankIn + payBankIn - purchBankOut - payBankOut
+        val purchaseCashOut = purchaseList
+            .filter { it.paymentMethod == PaymentMethod.CASH }
+            .sumOf { it.amountPaid }
+        val purchaseBankOut = purchaseList
+            .filter { it.paymentMethod != PaymentMethod.CASH }
+            .sumOf { it.amountPaid }
 
-        // Gross profit using unitCostSnapshot (falling back to product's latest purchasePrice for older v1 rows)
-        val prodCostMap = invRows.associate { it.product.id to it.product.purchasePrice }
-        val totalItemRevenue = invList.sumOf { iw -> iw.items.sumOf { it.lineTotal } }
-        val totalItemCost = invList.sumOf { iw ->
-            iw.items.sumOf { item ->
-                val costPerKg = if (item.unitCostSnapshot > 0L) item.unitCostSnapshot else (prodCostMap[item.productId] ?: 0L)
+        val paymentCashOut = paymentList
+            .filter {
+                it.type == PaymentType.PAY_TO_SUPPLIER &&
+                    it.method == PaymentMethod.CASH
+            }.sumOf { it.amount }
+        val paymentBankOut = paymentList
+            .filter {
+                it.type == PaymentType.PAY_TO_SUPPLIER &&
+                    it.method != PaymentMethod.CASH
+            }.sumOf { it.amount }
+
+        val totalCollections = invoiceCashIn + invoiceBankIn + paymentCashIn + paymentBankIn
+        val totalPayments = purchaseCashOut + purchaseBankOut + paymentCashOut + paymentBankOut
+
+        val cashBalance = (businessSettings?.initialCashBalance ?: 0L) +
+            invoiceCashIn + paymentCashIn - purchaseCashOut - paymentCashOut
+        val bankBalance = (businessSettings?.initialBankBalance ?: 0L) +
+            invoiceBankIn + paymentBankIn - purchaseBankOut - paymentBankOut
+
+        val productCostMap = inventoryList.associate {
+            it.product.id to it.product.purchasePrice
+        }
+
+        val totalItemRevenue = invoiceList.sumOf { invoiceWithItems ->
+            invoiceWithItems.items.sumOf { it.lineTotal }
+        }
+        val totalItemCost = invoiceList.sumOf { invoiceWithItems ->
+            invoiceWithItems.items.sumOf { item ->
+                val costPerKg = if (item.unitCostSnapshot > 0L) {
+                    item.unitCostSnapshot
+                } else {
+                    productCostMap[item.productId] ?: 0L
+                }
                 (item.quantityKg * costPerKg).roundToLong()
             }
         }
-        val totalDiscounts = invList.sumOf { it.invoice.discount }
-        val grossProfit = (totalItemRevenue - totalDiscounts) - totalItemCost
+        val totalDiscounts = invoiceList.sumOf { it.invoice.discount }
+        val grossProfit = totalItemRevenue - totalDiscounts - totalItemCost
 
         FinancialSummary(
             todaySales = todayInvoices.sumOf { it.invoice.invoiceTotal },
             todayInvoiceCount = todayInvoices.size,
+            weekSales = weekInvoices.sumOf { it.invoice.invoiceTotal },
+            weekInvoiceCount = weekInvoices.size,
             monthSales = monthInvoices.sumOf { it.invoice.invoiceTotal },
             monthInvoiceCount = monthInvoices.size,
-            totalCustomerReceivables = balances.sumOf { it.customerReceivable.coerceAtLeast(0L) },
-            totalSupplierPayables = balances.sumOf { it.supplierPayable.coerceAtLeast(0L) },
+            yearSales = yearInvoices.sumOf { it.invoice.invoiceTotal },
+            yearInvoiceCount = yearInvoices.size,
+            totalCustomerReceivables = balances.sumOf {
+                it.customerReceivable.coerceAtLeast(0L)
+            },
+            totalCustomerCredits = balances.sumOf {
+                if (it.customerReceivable < 0L) -it.customerReceivable else 0L
+            },
+            totalSupplierPayables = balances.sumOf {
+                it.supplierPayable.coerceAtLeast(0L)
+            },
             totalSales = totalSales,
             totalPurchases = totalPurchases,
             totalCollections = totalCollections,
@@ -214,23 +295,30 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
             cashBalance = cashBalance,
             bankBalance = bankBalance,
             grossProfit = grossProfit,
-            inventoryValue = invRows.sumOf { it.inventoryValue },
-            negativeStockCount = invRows.count { it.isNegative },
-            lowStockCount = invRows.count { it.isLow }
+            inventoryValue = inventoryList.sumOf { it.inventoryValue },
+            negativeStockCount = inventoryList.count { it.isNegative },
+            lowStockCount = inventoryList.count { it.isLow }
         )
     }
 
-    suspend fun computeCustomerPreviousBalance(customerId: Long, excludeInvoiceId: Long? = null): Long {
+    suspend fun computeCustomerPreviousBalance(
+        customerId: Long,
+        excludeInvoiceId: Long? = null
+    ): Long {
         val party = partyDao.getById(customerId) ?: return 0L
         val opening = if (party.type == PartyType.CUSTOMER || party.type == PartyType.BOTH) {
             party.openingBalance
         } else 0L
-        val invNet = invoiceDao.getInvoicesForCustomer(customerId)
+
+        val invoiceNet = invoiceDao.getInvoicesForCustomer(customerId)
             .filter { excludeInvoiceId == null || it.id != excludeInvoiceId }
             .sumOf { it.invoiceTotal - it.amountPaid }
-        val recvPayments = paymentDao.getPaymentsForPartyByType(customerId, PaymentType.RECEIVE_FROM_CUSTOMER)
+
+        val receivedPayments = paymentDao
+            .getPaymentsForPartyByType(customerId, PaymentType.RECEIVE_FROM_CUSTOMER)
             .sumOf { it.amount }
-        return opening + invNet - recvPayments
+
+        return opening + invoiceNet - receivedPayments
     }
 
     suspend fun saveSalesInvoice(
@@ -246,18 +334,26 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         notes: String,
         clientRequestId: String? = null
     ): RepoResult<Long> {
-        if (items.isEmpty()) return RepoResult.Error("حداقل یک کالا باید به فاکتور اضافه شود.")
+        if (items.isEmpty()) {
+            return RepoResult.Error("حداقل یک کالا باید به فاکتور اضافه شود.")
+        }
         if (items.any { it.safeQuantityKg <= 0.0 || it.unitPrice <= 0L }) {
             return RepoResult.Error("مقدار و قیمت تمام ردیف‌ها باید بزرگتر از صفر باشد.")
+        }
+        if (amountPaid < 0L) {
+            return RepoResult.Error("مبلغ دریافتی نمی‌تواند منفی باشد.")
         }
 
         return try {
             val savedId = db.withTransaction {
                 if (editingInvoiceId == null && !clientRequestId.isNullOrBlank()) {
                     if (invoiceDao.countByClientRequestId(clientRequestId) > 0) {
-                        throw IllegalStateException("این فاکتور قبلاً ثبت شده است (جلوگیری از ثبت تکراری).")
+                        throw IllegalStateException(
+                            "این فاکتور قبلاً ثبت شده است (جلوگیری از ثبت تکراری)."
+                        )
                     }
                 }
+
                 val customer = partyDao.getById(customerId)
                     ?: throw IllegalStateException("مشتری انتخاب‌شده یافت نشد.")
                 val currentSettings = settingsDao.getSettings() ?: BusinessSettingsEntity()
@@ -266,12 +362,18 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                 val safeDiscount = discount.coerceIn(0L, subtotal)
                 val safeExtraCost = extraCost.coerceAtLeast(0L)
                 val invoiceTotal = subtotal - safeDiscount + safeExtraCost
-                val previousBalance = computeCustomerPreviousBalance(customerId, excludeInvoiceId = editingInvoiceId)
+                val previousBalance = computeCustomerPreviousBalance(
+                    customerId,
+                    excludeInvoiceId = editingInvoiceId
+                )
                 val finalPayable = invoiceTotal + previousBalance
+
+                // پرداخت بیش از بدهی مجاز است؛ مانده منفی به‌عنوان اعتبار مشتری ثبت می‌شود.
                 val remainingDebt = finalPayable - amountPaid
 
                 val now = System.currentTimeMillis()
                 val invoiceId: Long
+
                 if (editingInvoiceId == null) {
                     val number = "${currentSettings.invoicePrefix}-${currentSettings.nextInvoiceSeq}"
                     invoiceId = invoiceDao.insertInvoice(
@@ -300,11 +402,14 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                         )
                     )
                     settingsDao.saveSettings(
-                        currentSettings.copy(nextInvoiceSeq = currentSettings.nextInvoiceSeq + 1)
+                        currentSettings.copy(
+                            nextInvoiceSeq = currentSettings.nextInvoiceSeq + 1
+                        )
                     )
                 } else {
                     val existing = invoiceDao.getByIdWithItems(editingInvoiceId)?.invoice
                         ?: throw IllegalStateException("فاکتور مورد نظر یافت نشد.")
+
                     invoiceDao.updateInvoice(
                         existing.copy(
                             customerId = customer.id,
@@ -331,7 +436,6 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                     invoiceId = editingInvoiceId
                 }
 
-                // Store unitCostSnapshot at sale time so gross profit stays historically accurate
                 val entityItems = items.map { draft ->
                     val currentCost = productDao.getById(draft.productId)?.purchasePrice ?: 0L
                     SalesInvoiceItemEntity(
@@ -344,6 +448,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                         lineTotal = draft.lineTotal
                     )
                 }
+
                 invoiceDao.insertItems(entityItems)
                 invoiceId
             }
@@ -354,9 +459,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
     }
 
     suspend fun deleteSalesInvoice(invoiceId: Long): RepoResult<Unit> = try {
-        db.withTransaction {
-            invoiceDao.deleteInvoiceById(invoiceId)
-        }
+        db.withTransaction { invoiceDao.deleteInvoiceById(invoiceId) }
         RepoResult.Success(Unit)
     } catch (e: Exception) {
         RepoResult.Error("امکان حذف فاکتور وجود ندارد.")
@@ -378,18 +481,25 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         notes: String,
         clientRequestId: String? = null
     ): RepoResult<Long> {
-        val safeQty = ((quantityKg * 100.0).roundToLong() / 100.0)
-        if (safeQty <= 0.0 || unitPrice <= 0L) {
-            return RepoResult.Error("مقدار و قیمت خرید باید بزرگتر از صفر باشد.")
+        val safeQuantity = roundKg(quantityKg)
+        if (safeQuantity <= 0.0 || unitPrice <= 0L) {
+            return RepoResult.Error("مقدار خرید و قیمت باید بزرگتر از صفر باشند.")
         }
+        if (amountPaid < 0L) {
+            return RepoResult.Error("مبلغ پرداختی نمی‌تواند منفی باشد.")
+        }
+
         return try {
             val id = db.withTransaction {
                 if (editingId == null && !clientRequestId.isNullOrBlank()) {
                     if (purchaseDao.countByClientRequestId(clientRequestId) > 0) {
-                        throw IllegalStateException("این خرید قبلاً ثبت شده است (جلوگیری از ثبت تکراری).")
+                        throw IllegalStateException(
+                            "این خرید قبلاً ثبت شده است (جلوگیری از ثبت تکراری)."
+                        )
                     }
                 }
-                val totalCost = (safeQty * unitPrice).roundToLong()
+
+                val totalCost = (safeQuantity * unitPrice).roundToLong()
                 val remaining = totalCost - amountPaid
                 val currentSettings = settingsDao.getSettings() ?: BusinessSettingsEntity()
 
@@ -402,7 +512,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                             productId = productId,
                             jalaliDate = jalaliDate,
                             epochMillis = epochMillis,
-                            quantityKg = safeQty,
+                            quantityKg = safeQuantity,
                             unitPrice = unitPrice,
                             totalCost = totalCost,
                             amountPaid = amountPaid,
@@ -413,7 +523,9 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                         )
                     )
                     settingsDao.saveSettings(
-                        currentSettings.copy(nextPurchaseSeq = currentSettings.nextPurchaseSeq + 1)
+                        currentSettings.copy(
+                            nextPurchaseSeq = currentSettings.nextPurchaseSeq + 1
+                        )
                     )
                     newId
                 } else {
@@ -426,7 +538,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                             productId = productId,
                             jalaliDate = jalaliDate,
                             epochMillis = epochMillis,
-                            quantityKg = safeQty,
+                            quantityKg = safeQuantity,
                             unitPrice = unitPrice,
                             totalCost = totalCost,
                             amountPaid = amountPaid,
@@ -439,6 +551,7 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                     )
                     editingId
                 }
+
                 productDao.updatePurchasePrice(productId, unitPrice)
                 savedId
             }
@@ -466,24 +579,39 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         clientRequestId: String? = null,
         allowDuplicateCheckOverride: Boolean = false
     ): RepoResult<Long> {
-        if (amount <= 0L) return RepoResult.Error("مبلغ باید بزرگتر از صفر باشد.")
+        if (amount <= 0L) {
+            return RepoResult.Error("مبلغ باید بزرگتر از صفر باشد.")
+        }
+
         return try {
             val id = db.withTransaction {
-                if (!clientRequestId.isNullOrBlank() && paymentDao.countByClientRequestId(clientRequestId) > 0) {
-                    throw IllegalStateException("این تراکنش قبلاً ثبت شده است (جلوگیری از ثبت تکراری).")
+                if (!clientRequestId.isNullOrBlank() &&
+                    paymentDao.countByClientRequestId(clientRequestId) > 0
+                ) {
+                    throw IllegalStateException(
+                        "این تراکنش قبلاً ثبت شده است (جلوگیری از ثبت تکراری)."
+                    )
                 }
+
                 if (!allowDuplicateCheckOverride) {
                     val thirtySecondsAgo = System.currentTimeMillis() - 30_000L
-                    if (paymentDao.countRecentDuplicate(partyId, type, amount, jalaliDate, thirtySecondsAgo) > 0) {
-                        throw IllegalStateException("تراکنش مشابهی همین الان ثبت شده است. برای جلوگیری از ثبت دوباره متوقف شد.")
+                    if (paymentDao.countRecentDuplicate(
+                            partyId, type, amount, jalaliDate, thirtySecondsAgo
+                        ) > 0
+                    ) {
+                        throw IllegalStateException(
+                            "تراکنش مشابهی همین الان ثبت شده است. برای جلوگیری از ثبت دوباره متوقف شد."
+                        )
                     }
                 }
+
                 val currentSettings = settingsDao.getSettings() ?: BusinessSettingsEntity()
                 val prefix = if (type == PaymentType.RECEIVE_FROM_CUSTOMER) "RC" else "PY"
-                val ref = "$prefix-${currentSettings.nextPaymentSeq}"
+                val reference = "$prefix-${currentSettings.nextPaymentSeq}"
+
                 val newId = paymentDao.insert(
                     PaymentEntity(
-                        referenceNumber = ref,
+                        referenceNumber = reference,
                         partyId = partyId,
                         type = type,
                         method = method,
@@ -494,8 +622,11 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                         clientRequestId = clientRequestId
                     )
                 )
+
                 settingsDao.saveSettings(
-                    currentSettings.copy(nextPaymentSeq = currentSettings.nextPaymentSeq + 1)
+                    currentSettings.copy(
+                        nextPaymentSeq = currentSettings.nextPaymentSeq + 1
+                    )
                 )
                 newId
             }
@@ -516,9 +647,13 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         if (party.name.isBlank()) return RepoResult.Error("نام شخص الزامی است.")
         return try {
             val id = if (party.id == 0L) {
-                partyDao.insert(party.copy(name = party.name.trim(), shopName = party.shopName.trim()))
+                partyDao.insert(
+                    party.copy(name = party.name.trim(), shopName = party.shopName.trim())
+                )
             } else {
-                partyDao.update(party.copy(name = party.name.trim(), shopName = party.shopName.trim()))
+                partyDao.update(
+                    party.copy(name = party.name.trim(), shopName = party.shopName.trim())
+                )
                 party.id
             }
             RepoResult.Success(id)
@@ -533,7 +668,9 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
                 partyDao.countPurchasesForParty(party.id) +
                 partyDao.countPaymentsForParty(party.id)
             if (used > 0) {
-                throw IllegalStateException("این شخص دارای تراکنش ثبت‌شده است و امکان حذف آن وجود ندارد.")
+                throw IllegalStateException(
+                    "این شخص دارای تراکنش ثبت‌شده است و امکان حذف آن وجود ندارد."
+                )
             }
             partyDao.delete(party)
         }
@@ -562,7 +699,9 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
             val used = productDao.countInvoiceItemsForProduct(product.id) +
                 productDao.countPurchasesForProduct(product.id)
             if (used > 0) {
-                throw IllegalStateException("این کالا در فاکتور یا خرید استفاده شده و امکان حذف آن نیست.")
+                throw IllegalStateException(
+                    "این کالا در فاکتور یا خرید استفاده شده و امکان حذف آن نیست."
+                )
             }
             productDao.delete(product)
         }
@@ -576,5 +715,14 @@ class AccountingRepository(private val db: ProteinSamaDatabase) {
         RepoResult.Success(Unit)
     } catch (e: Exception) {
         RepoResult.Error("خطا در ذخیره تنظیمات")
+    }
+
+    private fun roundKg(value: Double): Double =
+        (value * 100.0).roundToLong() / 100.0
+
+    private fun normalizeJalaliDate(value: String): String {
+        val parts = value.trim().replace('-', '/').split('/')
+        if (parts.size != 3) return value.trim()
+        return "${parts[0].padStart(4, '0')}/${parts[1].padStart(2, '0')}/${parts[2].padStart(2, '0')}"
     }
 }
